@@ -289,6 +289,32 @@ func sortingAndFiltering(sort: ProcessSort) {
     }
 }
 
+@Test func missingExecutablePathDoesNotInterruptProcessScan() throws {
+    let missing = snapshot(pid: 42).id
+    let result = try ProcessSnapshot.scan([41, 42, 43]) { pid in
+        if pid == missing.pid {
+            throw ProcessFailure(operation: "Read path", code: ENOENT, pathIdentity: missing)
+        }
+        return snapshot(pid: pid)
+    }
+    #expect(result.processes.map(\.id.pid) == [41, 43])
+    #expect(result.missingPaths == [missing])
+}
+
+@Test func processScanPropagatesUnexpectedFailures() {
+    #expect(throws: ProcessFailure.self) {
+        try ProcessSnapshot.scan([42]) { _ in
+            throw ProcessFailure(operation: "Inspect", code: ENOENT)
+        }
+    }
+    #expect(throws: ProcessFailure.self) {
+        try ProcessSnapshot.scan([42]) { pid in
+            throw ProcessFailure(
+                operation: "Read path", code: EIO, pathIdentity: snapshot(pid: pid).id)
+        }
+    }
+}
+
 @Test func processInspectionAndErrors() throws {
     let current = try ProcessSnapshot.read(pid: getpid())
     #expect(current.id.pid == getpid())

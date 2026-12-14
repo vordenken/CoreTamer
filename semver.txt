@@ -1,5 +1,10 @@
-1.0.0
+1.0.1
 ---
+### 🐛 Bug Fixes
+
+- Fixed a spurious warning that interrupted process list updates when macOS could not find a process's executable path.
+
+## 1.0.0
 ### 🎉 Initial Release
 
 - 🐢 CPU limits for individual processes or one shared budget for an app and its helpers (100% = one CPU core)

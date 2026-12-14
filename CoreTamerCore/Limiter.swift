@@ -51,14 +51,16 @@ public final class Limiter {
     }
 
     /// Membership changes do not restart the shared budget or leave old helpers suspended.
-    public func updateMembers(_ members: [ProcessSnapshot]) throws {
+    public func updateMembers(
+        _ members: [ProcessSnapshot], missingPaths: Set<ProcessIdentity> = []
+    ) throws {
         guard includesHelpers, !inputClosed, process.isRunning else {
             throw ProcessFailure(
                 operation: failure() ?? String(localized: "The group controller is not running"),
                 code: EPIPE)
         }
         let desired = Set(members.map(\.id)).union([identity])
-        for id in memberIDs.subtracting(desired) {
+        for id in memberIDs.subtracting(desired) where !missingPaths.contains(id) {
             try send(operation: AP_MEMBER_REMOVE, id: id)
             memberIDs.remove(id)
         }

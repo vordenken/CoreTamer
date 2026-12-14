@@ -149,6 +149,12 @@ Feature: Limit the CPU usage of your own applications
     When I remove the limit
     Then it is not applied automatically again
 
+  Scenario: An unavailable executable path does not interrupt a refresh
+    Given the process list is updating at "Normal (2 s)"
+    When macOS cannot find one process's executable path during a refresh
+    Then the other processes continue to show updated CPU usage without a warning
+    And the missing path alone does not remove an existing limit
+
   Scenario: Sort the process list by clicking the column headers
     Given the process list is sorted by CPU usage in descending order by default
     When I click the "Name" column header

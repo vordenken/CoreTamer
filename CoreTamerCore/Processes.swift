@@ -60,6 +60,8 @@ public struct ProcessSnapshot: Identifiable, Sendable {
                 ),
                 code: error)
         }
+        let id = ProcessIdentity(
+            pid: pid, seconds: info.start_seconds, microseconds: info.start_microseconds)
         var path = [CChar](repeating: 0, count: 4096)
         let pathError = ap_process_path(pid, &path, UInt32(path.count))
         guard pathError == 0 else {
@@ -69,7 +71,7 @@ public struct ProcessSnapshot: Identifiable, Sendable {
                     locale: .current,
                     arguments: [pid]
                 ),
-                code: pathError)
+                code: pathError, pathIdentity: id)
         }
         var name = [CChar](repeating: 0, count: 1024)
         let nameError = ap_process_name(pid, &name, UInt32(name.count))
@@ -83,8 +85,7 @@ public struct ProcessSnapshot: Identifiable, Sendable {
                 code: nameError)
         }
         return Self(
-            id: ProcessIdentity(
-                pid: pid, seconds: info.start_seconds, microseconds: info.start_microseconds),
+            id: id,
             uid: info.uid, parent: info.parent, responsible: ap_process_responsible(pid),
             name: String(
                 decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self),
@@ -95,6 +96,12 @@ public struct ProcessSnapshot: Identifiable, Sendable {
     }
 
     public static func all() throws -> [Self] {
+        try scan().processes
+    }
+
+    public typealias Scan = (processes: [Self], missingPaths: Set<ProcessIdentity>)
+
+    public static func scan() throws -> Scan {
         let bytes = ap_process_list(nil, 0)
         guard bytes > 0 else {
             throw ProcessFailure(
@@ -107,10 +114,19 @@ public struct ProcessSnapshot: Identifiable, Sendable {
                 operation: String(localized: "Read process list"),
                 code: errno == 0 ? EIO : errno)
         }
+        return try scan(pids.prefix(Int(actual) / MemoryLayout<pid_t>.size), read: read(pid:))
+    }
+
+    static func scan(_ pids: some Sequence<Int32>, read: (Int32) throws -> Self) throws -> Scan {
         var snapshots: [Self] = []
-        for pid in pids.prefix(Int(actual) / MemoryLayout<pid_t>.size) where pid > 0 {
+        var missingPaths: Set<ProcessIdentity> = []
+        for pid in pids where pid > 0 {
             do {
-                snapshots.append(try read(pid: pid))
+                snapshots.append(try read(pid))
+            } catch let failure as ProcessFailure where failure.code == ENOENT {
+                guard let id = failure.pathIdentity else { throw failure }
+                // An unavailable executable path does not prove that the process exited.
+                missingPaths.insert(id)
             } catch let failure as ProcessFailure
                 where [ESRCH, EPERM, EACCES].contains(failure.code)
             {
@@ -118,17 +134,19 @@ public struct ProcessSnapshot: Identifiable, Sendable {
                 continue
             }
         }
-        return snapshots
+        return (snapshots, missingPaths)
     }
 }
 
 public struct ProcessFailure: LocalizedError, Sendable {
     public let operation: String
     public let code: Int32
+    let pathIdentity: ProcessIdentity?
 
-    public init(operation: String, code: Int32) {
+    public init(operation: String, code: Int32, pathIdentity: ProcessIdentity? = nil) {
         self.operation = operation
         self.code = code
+        self.pathIdentity = pathIdentity
     }
 
     public var errorDescription: String? {

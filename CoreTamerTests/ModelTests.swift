@@ -179,6 +179,12 @@ struct ModelTests {
         #expect(model.error == nil)
         #expect(model.coveringGroup(for: child.id) == root.id)
         #expect(model.coveringGroup(for: root.id) == nil)
+        model.refresh(updatingDisplay: false) { ([root], [child.id]) }
+        #expect(model.coveringGroup(for: child.id) == root.id)
+        model.refresh(updatingDisplay: false) { ([child], [root.id]) }
+        #expect(model.limits[root.id] == 50)
+        #expect(model.coveringGroup(for: child.id) == root.id)
+        #expect(model.error == nil)
         model.select(root)
         #expect(model.proposedIncludesHelpers)
         model.toggleSelection(id: root.id)

@@ -246,11 +246,14 @@ final class AppModel: NSObject {
     @objc private func tick() { refresh(updatingDisplay: updatesDisplay) }
 
     /// Reads all processes and maintains limits; `updatingDisplay: false` keeps the list frozen.
-    func refresh(updatingDisplay: Bool = true) {
+    func refresh(
+        updatingDisplay: Bool = true,
+        scan: () throws -> ProcessSnapshot.Scan = ProcessSnapshot.scan
+    ) {
         do {
-            let current = try ProcessSnapshot.all()
+            let (current, missingPaths) = try scan()
             let time = ProcessInfo.processInfo.systemUptime
-            let live = Set(current.map(\.id))
+            let live = Set(current.map(\.id)).union(missingPaths)
             let runningApps = NSWorkspace.shared.runningApplications.map {
                 RunningApp(
                     pid: $0.processIdentifier, bundlePath: $0.bundleURL?.path,
@@ -274,7 +277,7 @@ final class AppModel: NSObject {
                 limits.removeValue(forKey: id)
                 groupLimits.remove(id)
             }
-            synchronizeGroups(processes: current, apps: runningApps)
+            synchronizeGroups(processes: current, apps: runningApps, missingPaths: missingPaths)
             if restoreLimits && !paused {
                 for process in current where process.canControl && limits[process.id] == nil {
                     if let value = savedLimits[process.path],
@@ -323,14 +326,16 @@ final class AppModel: NSObject {
         }
     }
 
-    func synchronizeGroups(processes: [ProcessSnapshot], apps: [RunningApp]) {
+    func synchronizeGroups(
+        processes: [ProcessSnapshot], apps: [RunningApp], missingPaths: Set<ProcessIdentity> = []
+    ) {
         for id in Array(groupLimits) {
-            guard let controller = controllers[id] else { continue }
+            guard let controller = controllers[id], !missingPaths.contains(id) else { continue }
             do {
                 let members = limitableMembers(
                     of: id, processes: processes, apps: apps, current: controller.memberIDs)
                 try validateOverlap(members: members, replacing: id)
-                try controller.updateMembers(members)
+                try controller.updateMembers(members, missingPaths: missingPaths)
             } catch {
                 if let detail = controllers.removeValue(forKey: id)?.stop() { present(detail) }
                 limits.removeValue(forKey: id)
